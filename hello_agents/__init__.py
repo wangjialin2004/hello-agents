@@ -1,5 +1,6 @@
 """hello_agents package exports."""
 
+from .agents.intent_classifier import IntentClassifier, IntentDecision
 from .agents.my_simple_agent import MySimpleAgent
 from .agents.orchestrator_agent import OrchestratorAgent
 from .agents.plan_solve_agent import PlanAndSolveAgent
@@ -41,6 +42,8 @@ __all__ = [
     "FunctionTool",
     "HelloAgentsError",
     "HelloAgentsLLM",
+    "IntentClassifier",
+    "IntentDecision",
     "LLMError",
     "MemoryConfig",
     "MemoryItem",

@@ -250,6 +250,7 @@ class HelloAgentsLLM:
         return {
             "content": getattr(message, "content", "") or "",
             "tool_calls": [self._serialize_tool_call(call) for call in tool_calls],
+            "reasoning_content": getattr(message, "reasoning_content", None),
         }
 
     def invoke(

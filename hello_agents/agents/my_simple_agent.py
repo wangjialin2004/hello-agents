@@ -152,18 +152,23 @@ class MySimpleAgent(SimpleAgent):
             response = self.llm.invoke_with_tools(messages, tools=tool_schemas, **kwargs)
             content = response.get("content", "") or ""
             tool_calls = response.get("tool_calls", []) or []
+            reasoning_content = response.get("reasoning_content")
 
             if not tool_calls:
                 final_response = content
                 break
 
-            messages.append(
-                {
-                    "role": "assistant",
-                    "content": content,
-                    "tool_calls": tool_calls,
-                }
-            )
+            assistant_message = {
+                "role": "assistant",
+                "content": content,
+                "tool_calls": tool_calls,
+            }
+            if reasoning_content:
+                # DeepSeek reasoning models require the previous reasoning content
+                # to be echoed back on the next tool-turn request.
+                assistant_message["reasoning_content"] = reasoning_content
+
+            messages.append(assistant_message)
 
             for call in tool_calls:
                 result = self._execute_tool_call(call)

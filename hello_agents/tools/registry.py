@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
 from .base import FunctionTool, Tool
 
 if TYPE_CHECKING:
     from ..memory.manager import MemoryManager
+
+logger = logging.getLogger(__name__)
 
 
 class ToolRegistry:
@@ -20,11 +23,11 @@ class ToolRegistry:
     def register_tool(self, tool: Tool) -> None:
         """Register a Tool instance."""
         if tool.name in self._tools or tool.name in self._functions:
-            print(f"Warning: tool '{tool.name}' already exists and will be overwritten.")
+            logger.warning("Tool '%s' already exists and will be overwritten.", tool.name)
 
         self._functions.pop(tool.name, None)
         self._tools[tool.name] = tool
-        print(f"Registered tool '{tool.name}'.")
+        logger.debug("Registered tool '%s'.", tool.name)
 
     def register_function(
         self,
@@ -34,14 +37,14 @@ class ToolRegistry:
     ) -> None:
         """Register a plain Python function as a tool."""
         if name in self._tools or name in self._functions:
-            print(f"Warning: tool '{name}' already exists and will be overwritten.")
+            logger.warning("Tool '%s' already exists and will be overwritten.", name)
 
         self._tools.pop(name, None)
         self._functions[name] = {
             "description": description,
             "func": func,
         }
-        print(f"Registered tool '{name}'.")
+        logger.debug("Registered tool '%s'.", name)
 
     def register_builtin_tools(self, memory_manager: Optional["MemoryManager"] = None) -> None:
         """Register the built-in tools shipped with the package."""
