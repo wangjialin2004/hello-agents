@@ -276,15 +276,20 @@ class IntentClassifier:
             recent_route=recent_route,
         )
         if error is not None:
+            heuristic_route, heuristic_reason, heuristic_confidence = self._semantic_fallback_route(
+                input_text,
+                recent_route=recent_route,
+            )
+            next_signals["llm_classifier_error"] = error
             return IntentDecision(
-                requested_route="simple",
-                route="simple",
-                source="llm_default_after_error",
+                requested_route=heuristic_route,
+                route=heuristic_route,
+                source="llm_default_after_error" if heuristic_route == "simple" else "heuristic_after_llm_error",
                 matched_routes=matched_routes,
                 recent_route=recent_route,
                 follow_up=False,
-                reason="LLM classification failed, defaulted to simple",
-                confidence=0.25,
+                reason=heuristic_reason,
+                confidence=heuristic_confidence,
                 signals=next_signals,
                 errors=[error],
             )
@@ -292,6 +297,8 @@ class IntentClassifier:
         assert parsed is not None
         next_signals["llm_reason"] = parsed["reason"]
         next_signals["llm_parse_mode"] = parsed["parse_mode"]
+        if parsed.get("raw_preview"):
+            next_signals["llm_raw_preview"] = parsed["raw_preview"]
         return IntentDecision(
             requested_route=parsed["route"],
             route=parsed["route"],
@@ -323,14 +330,20 @@ class IntentClassifier:
             [{"role": "user", "content": prompt}],
             temperature=0,
             max_tokens=LLM_CLASSIFY_MAX_TOKENS,
+            allow_reasoning_fallback=True,
         )
         if not response:
             return None, "Intent classifier LLM returned an empty response."
 
         try:
-            return self._parse_llm_response(response), None
+            parsed = self._parse_llm_response(response)
+            parsed["raw_preview"] = self._preview_text(response)
+            return parsed, None
         except ValueError as exc:
-            return None, f"Intent classifier LLM returned an invalid route output: {exc}"
+            return None, (
+                f"Intent classifier LLM returned an invalid route output: {exc}. "
+                f"Raw preview: {self._preview_text(response)}"
+            )
 
     def _build_llm_prompt(
         self,
@@ -352,6 +365,7 @@ class IntentClassifier:
             f"Most recent route: {recent_route_text}\n"
             f"Recent conversation:\n{self._recent_history_text(history)}\n\n"
             f"Latest user request:\n{input_text}\n\n"
+            "Return the route name only on the first line whenever possible.\n"
             "Return exactly one of: simple, react, plan.\n"
             "You may optionally return JSON: {\"route\": \"...\", \"reason\": \"...\", \"confidence\": 0.0-1.0}\n"
             "Valid outputs: simple, react, plan.\n"
@@ -420,6 +434,31 @@ class IntentClassifier:
         normalized = text.casefold().strip()
         compact = "".join(char for char in normalized if char.isalpha())
 
+        decision_matches = list(
+            re.finditer(
+                r"(?:best route|route|choose|chosen|select|selected|use|using|answer)\s*(?:is|:)?\s*(simple|react|plan)\b",
+                normalized,
+            )
+        )
+        if decision_matches:
+            return str(decision_matches[-1].group(1))
+
+        standalone_matches = [
+            match.group(1)
+            for match in re.finditer(r"\b(simple|react|plan)\b", normalized)
+        ]
+        if standalone_matches:
+            unique_matches = list(dict.fromkeys(standalone_matches))
+            if len(unique_matches) == 1:
+                return unique_matches[0]
+
+            tail_matches = [
+                match.group(1)
+                for match in re.finditer(r"\b(simple|react|plan)\b", normalized[-120:])
+            ]
+            if len(set(tail_matches)) == 1 and tail_matches:
+                return tail_matches[-1]
+
         alias_map = {
             "simple": {
                 "simple",
@@ -462,8 +501,83 @@ class IntentClassifier:
             for alias in aliases:
                 alias_text = alias.casefold()
                 alias_compact = "".join(char for char in alias_text if char.isalpha())
-                if alias_text and alias_text in normalized:
+                if alias_text and alias_text in normalized and len(normalized) <= 80:
                     return route
                 if alias_compact and alias_compact == compact:
                     return route
         return None
+
+    def _semantic_fallback_route(
+        self,
+        input_text: str,
+        *,
+        recent_route: str | None,
+    ) -> tuple[str, str, float]:
+        text = input_text.casefold()
+        react_score = 0
+        plan_score = 0
+
+        react_phrases = (
+            "latest",
+            "recent",
+            "today",
+            "news",
+            "public information",
+            "public info",
+            "facts",
+            "factual",
+            "research",
+            "search",
+            "look up",
+            "find out",
+            "资料",
+            "公开资料",
+            "最新",
+            "最近",
+            "新闻",
+            "事实",
+            "检索",
+            "搜索",
+            "查一下",
+        )
+        plan_phrases = (
+            "outline",
+            "milestones",
+            "plan",
+            "roadmap",
+            "step by step",
+            "steps",
+            "break down",
+            "strategy",
+            "implementation plan",
+            "todo",
+            "规划",
+            "计划",
+            "步骤",
+            "拆解",
+            "方案",
+            "路线",
+        )
+
+        for phrase in react_phrases:
+            if phrase in text:
+                react_score += 1
+        for phrase in plan_phrases:
+            if phrase in text:
+                plan_score += 1
+
+        if react_score == 0 and plan_score == 0 and recent_route in SPECIALIZED_ROUTES:
+            return recent_route, "LLM classification failed, reused the most recent specialized route", 0.4
+        if react_score > plan_score:
+            return "react", "LLM classification failed, inferred react from retrieval-oriented wording", 0.42
+        if plan_score > react_score:
+            return "plan", "LLM classification failed, inferred plan from planning-oriented wording", 0.42
+        if react_score and plan_score:
+            return "plan", "LLM classification failed, preferred plan for mixed planning and research wording", 0.38
+        return "simple", "LLM classification failed, defaulted to simple", 0.25
+
+    def _preview_text(self, text: str, limit: int = 160) -> str:
+        compact = " ".join(str(text).split())
+        if len(compact) <= limit:
+            return compact
+        return compact[:limit].rstrip() + "..."

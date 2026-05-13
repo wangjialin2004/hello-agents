@@ -27,6 +27,7 @@ class ContextBuilder:
             credibility_weight=config.context_weight_credibility,
             scarcity_weight=config.context_weight_scarcity,
             task_dependency_weight=config.context_weight_task_dependency,
+            recency_half_life_hours=config.episodic_recency_half_life_hours,
         )
         self.budget_guard = BudgetGuard(max_chars=config.context_max_chars)
 
@@ -74,6 +75,9 @@ class ContextBuilder:
             self._memory_artifacts(request.working_memories, "State", priorities)
         )
         artifacts.extend(
+            self._memory_artifacts(request.user_profile_memories, "State", priorities)
+        )
+        artifacts.extend(
             self._memory_artifacts(request.episodic_memories, "Evidence", priorities)
         )
         artifacts.extend(
@@ -103,6 +107,10 @@ class ContextBuilder:
         for artifact in artifacts:
             artifact.priority = priorities.get(section, len(priorities) + 1)
             artifact.metadata.setdefault("tags", [])
+            if self._is_user_profile_artifact(artifact):
+                artifact.metadata.setdefault("subject", "user")
+                artifact.metadata.setdefault("stability", "high")
+                artifact.base_score = max(artifact.base_score, 1.0)
         return artifacts
 
     def _history_artifacts(
@@ -223,6 +231,9 @@ class ContextBuilder:
             return f"- {text}"
         if artifact.section == "Trace":
             return f"- {text[:240]}"
+        if artifact.section == "State" and self._is_user_profile_artifact(artifact):
+            label = self._user_profile_label(artifact)
+            return f"- [User {label}] {text[:240]}"
         return f"- [{artifact.source_type}] {text[:240]}"
 
     def _select_section_artifacts(
@@ -232,16 +243,40 @@ class ContextBuilder:
     ) -> list[ContextArtifact]:
         selected: list[ContextArtifact] = []
         seen_keys: set[str] = set()
+        duplicates: list[ContextArtifact] = []
+
         for artifact in artifacts:
             key = artifact.dedupe_key()
             if key and key in seen_keys:
+                duplicates.append(artifact)
                 continue
             selected.append(artifact)
             if key:
                 seen_keys.add(key)
             if len(selected) >= top_k:
+                return selected
+
+        for artifact in duplicates:
+            selected.append(artifact)
+            if len(selected) >= top_k:
                 break
         return selected
+
+    def _is_user_profile_artifact(self, artifact: ContextArtifact) -> bool:
+        kind = str(artifact.metadata.get("kind", "")).strip()
+        if kind in {"user_profile", "user_preference", "user_constraint", "user_goal"}:
+            return True
+        return str(artifact.metadata.get("subject", "")).strip() == "user"
+
+    def _user_profile_label(self, artifact: ContextArtifact) -> str:
+        kind = str(artifact.metadata.get("kind", "")).strip()
+        mapping = {
+            "user_profile": "Profile",
+            "user_preference": "Preference",
+            "user_constraint": "Constraint",
+            "user_goal": "Goal",
+        }
+        return mapping.get(kind, "Memory")
 
 
 def build_context_request(

@@ -20,7 +20,16 @@ export type AgentTrace = {
   reflection_applied?: boolean;
   duration_ms?: number;
   errors?: string[];
+  memory_context_summary?: MemoryContextSummaryItem[];
   [key: string]: unknown;
+};
+
+export type MemoryContextSummaryItem = {
+  memory_type?: string;
+  kind?: string | null;
+  summary: string;
+  tags?: string[];
+  stability?: string | null;
 };
 
 export type ChatRequest = {

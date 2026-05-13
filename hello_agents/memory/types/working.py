@@ -6,6 +6,7 @@ from datetime import timedelta
 from typing import Optional, Sequence
 
 from ..base import BaseMemory, MemoryConfig, MemoryItem, utcnow
+from ..utils import rank_by_overlap
 
 
 class WorkingMemory(BaseMemory):
@@ -27,18 +28,7 @@ class WorkingMemory(BaseMemory):
 
     def recall(self, query: str, top_k: Optional[int] = None) -> list[MemoryItem]:
         self._purge_expired()
-        query_terms = {term for term in query.lower().split() if term}
-        scored: list[MemoryItem] = []
-
-        for item in self._items.values():
-            haystack = f"{item.summary} {item.content}".lower()
-            overlap = sum(1 for term in query_terms if term in haystack)
-            if overlap == 0 and query_terms:
-                continue
-            item.score = float(overlap or 1)
-            scored.append(item)
-
-        scored.sort(key=lambda item: (item.score or 0.0, item.updated_at), reverse=True)
+        scored = rank_by_overlap(query, self._items.values())
         return scored[: top_k or self.config.top_k]
 
     def recent(self, limit: Optional[int] = None) -> list[MemoryItem]:

@@ -1,0 +1,7 @@
+fastapi
+mcp
+neo4j
+openai
+pydantic
+pytest
+uvicorn

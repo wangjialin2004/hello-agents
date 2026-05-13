@@ -103,9 +103,6 @@ class OrchestratorAgent(Agent):
     def _select_route(self, input_text: str) -> IntentDecision:
         return self.intent_classifier.classify(input_text, self._history)
 
-    def _copy_history_to_child(self, child: Agent) -> None:
-        child._history = list(self._history)  # type: ignore[attr-defined]
-
     def _resolve_child(self, decision: IntentDecision) -> tuple[Agent, IntentDecision]:
         requested_route = decision.route
         resolved_route = requested_route
@@ -146,6 +143,7 @@ class OrchestratorAgent(Agent):
             "reflection_applied": False,
             "duration_ms": 0.0,
             "errors": list(decision.errors),
+            "memory_context_summary": [],
         }
 
     def _slim_metadata(self, trace: dict[str, Any]) -> dict[str, Any]:
@@ -155,6 +153,7 @@ class OrchestratorAgent(Agent):
             "child_agent": trace.get("child_agent"),
             "reflection_applied": trace.get("reflection_applied", False),
             "duration_ms": trace.get("duration_ms", 0.0),
+            "memory_context_summary": list(trace.get("memory_context_summary", [])),
         }
 
     def _store_turn(self, input_text: str, response_text: str, trace: dict[str, Any]) -> None:
@@ -175,6 +174,7 @@ class OrchestratorAgent(Agent):
             logger.warning("Memory writeback failed in OrchestratorAgent: %s", exc)
 
     def _run_child(self, child: Agent, input_text: str, **kwargs: Any) -> str:
+        kwargs["parent_history"] = self._history
         if child is self.simple_agent:
             return child._generate_response(  # type: ignore[attr-defined]
                 input_text,
@@ -198,7 +198,6 @@ class OrchestratorAgent(Agent):
         if child is self.simple_agent:
             raise AgentError(message) from exc
 
-        self._copy_history_to_child(self.simple_agent)
         trace["fallback_route"] = "simple"
         trace["route"] = "simple"
         trace["child_agent"] = self.simple_agent.__class__.__name__
@@ -222,7 +221,6 @@ class OrchestratorAgent(Agent):
         if not self.enable_reflection:
             return primary_response
 
-        self._copy_history_to_child(self.reflection_agent)
         try:
             refined = self.reflection_agent.refine(
                 task=input_text,
@@ -250,12 +248,14 @@ class OrchestratorAgent(Agent):
             trace["matched_routes"],
         )
 
-        self._copy_history_to_child(child)
         try:
             primary_response = self._run_child(child, input_text, **kwargs)
         except Exception as exc:
             primary_response = self._recover_from_child_failure(child, input_text, trace, exc, **kwargs)
 
+        trace["memory_context_summary"] = list(
+            getattr(child, "last_memory_context_summary", []) or []
+        )
         final_response = self._apply_reflection(input_text, primary_response, trace, **kwargs)
         trace["duration_ms"] = round((perf_counter() - start) * 1000, 3)
         self.last_trace = dict(trace)
@@ -280,10 +280,10 @@ class OrchestratorAgent(Agent):
 
         trace = self._build_trace(input_text, decision, child)
         start = perf_counter()
-        self._copy_history_to_child(child)
 
         chunks: list[str] = []
         try:
+            kwargs["parent_history"] = self._history
             stream_response = child._stream_response(input_text, **kwargs)  # type: ignore[attr-defined]
             for chunk in stream_response:
                 chunks.append(chunk)

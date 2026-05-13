@@ -3,8 +3,10 @@
 __pycache__/
 *.py[cod]
 *.pyo
+*.db
 
 docker-data/
+mcp_servers.json
 
 .DS_Store
 Thumbs.db

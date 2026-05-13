@@ -100,6 +100,7 @@ class PlanAndSolveAgent(Agent):
 
     def _generate_response(self, input_text: str, **kwargs: Any) -> str:
         """Run plan generation and execution without mutating history."""
+        kwargs.pop("parent_history", None)
         planner_prompt = self._format_prompt("planner", question=input_text)
         plan_text = self._invoke_prompt(planner_prompt, **kwargs)
         plan = self._parse_plan(plan_text)

@@ -6,6 +6,7 @@ from typing import Optional, Sequence
 
 from ..base import BaseMemory, MemoryConfig, MemoryItem
 from ..embedding import EmbeddingClient
+from ..utils import rank_by_overlap
 from ...storage.document_store import DocumentStore
 from ...storage.milvus_store import MilvusStore
 
@@ -28,24 +29,30 @@ class PerceptualMemory(BaseMemory):
     def save(self, item: MemoryItem) -> MemoryItem:
         item.touch()
         self.document_store.save_item(item)
-        vector = self.embedder.embed_query(self._embedding_text(item))
-        self.milvus_store.upsert(self.memory_type, item, vector)
+        if self._embedder_ready():
+            vector = self.embedder.embed_query(self._embedding_text(item))
+            if vector and self._milvus_ready():
+                self.milvus_store.upsert(self.memory_type, item, vector)
         return item
 
     def recall(self, query: str, top_k: Optional[int] = None) -> list[MemoryItem]:
         limit = top_k or self.config.top_k
-        vector = self.embedder.embed_query(query)
-        results = self.milvus_store.search(self.memory_type, vector, limit)
-        items = self.document_store.get_items(result["id"] for result in results)
-        by_id = {item.id: item for item in items}
-
         memories: list[MemoryItem] = []
-        for result in results:
-            item = by_id.get(str(result.get("id")))
-            if not item:
-                continue
-            item.score = float(result.get("score") or 0.0)
-            memories.append(item)
+        if self._embedder_ready():
+            vector = self.embedder.embed_query(query)
+            if vector and self._milvus_ready():
+                results = self.milvus_store.search(self.memory_type, vector, limit)
+                items = self.document_store.get_items(result["id"] for result in results)
+                by_id = {item.id: item for item in items}
+
+                for result in results:
+                    item = by_id.get(str(result.get("id")))
+                    if not item:
+                        continue
+                    item.score = float(result.get("score") or 0.0)
+                    memories.append(item)
+        if not memories:
+            memories = rank_by_overlap(query, self.document_store.get_all_items(self.memory_type))
 
         memories.sort(key=lambda item: (item.score or 0.0, item.updated_at), reverse=True)
         return memories[:limit]
@@ -81,3 +88,15 @@ class PerceptualMemory(BaseMemory):
                 item.content,
             ]
         ).strip()
+
+    def _embedder_ready(self) -> bool:
+        if getattr(self.embedder, "available", False):
+            return True
+        refresh = getattr(self.embedder, "refresh_availability", None)
+        return bool(refresh()) if callable(refresh) else False
+
+    def _milvus_ready(self) -> bool:
+        if getattr(self.milvus_store, "available", False):
+            return True
+        refresh = getattr(self.milvus_store, "refresh_availability", None)
+        return bool(refresh()) if callable(refresh) else False

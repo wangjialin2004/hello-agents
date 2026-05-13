@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 from .base import FunctionTool, Tool
 
 if TYPE_CHECKING:
+    from ..mcp.manager import MCPServerManager
     from ..memory.manager import MemoryManager
 
 logger = logging.getLogger(__name__)
@@ -54,6 +55,16 @@ class ToolRegistry:
         self.register_tool(SearchTool())
         if memory_manager is not None:
             self.register_tool(MemoryTool(memory_manager))
+
+    def register_mcp_tools(self, manager: "MCPServerManager") -> list[str]:
+        """Discover and register tools exposed by configured MCP servers."""
+        from ..mcp.tool import MCPTool
+
+        registered: list[str] = []
+        for descriptor in manager.discover_tools():
+            self.register_tool(MCPTool(descriptor, manager))
+            registered.append(descriptor.exposed_name)
+        return registered
 
     def _build_function_tool(self, name: str) -> Optional[FunctionTool]:
         info = self._functions.get(name)

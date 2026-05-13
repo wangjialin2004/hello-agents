@@ -25,6 +25,7 @@ class MultiDimScorer:
         credibility_weight: float = 0.15,
         scarcity_weight: float = 0.10,
         task_dependency_weight: float = 0.10,
+        recency_half_life_hours: float = 72.0,
     ) -> None:
         self.default_weights = {
             "relevance": relevance_weight,
@@ -34,6 +35,7 @@ class MultiDimScorer:
             "scarcity": scarcity_weight,
             "task_dependency": task_dependency_weight,
         }
+        self.recency_half_life_hours = max(float(recency_half_life_hours), 1.0)
 
     def score(
         self,
@@ -79,7 +81,12 @@ class MultiDimScorer:
             )
             priority_bonus = max(0, 7 - artifact.priority) * 0.01
             section_bias = float((route.section_biases or {}).get(artifact.section, 0.0))
-            artifact.total_score = weighted + priority_bonus + section_bias
+            artifact.total_score = (
+                weighted
+                + priority_bonus
+                + section_bias
+                + self._metadata_adjustment(artifact)
+            )
 
         scored.sort(key=lambda artifact: (artifact.total_score, artifact.base_score), reverse=True)
         return scored
@@ -114,7 +121,7 @@ class MultiDimScorer:
             updated = updated_at.astimezone(timezone.utc)
         now = datetime.now(timezone.utc)
         age_hours = max((now - updated).total_seconds(), 0.0) / 3600.0
-        half_life_hours = 72.0
+        half_life_hours = self.recency_half_life_hours
         floor = 0.15
         if age_hours <= 0:
             return 1.0
@@ -160,6 +167,31 @@ class MultiDimScorer:
         if metadata.get("source_ref"):
             score += 0.03
         return min(score, 1.0)
+
+    def _metadata_adjustment(self, artifact: ContextArtifact) -> float:
+        metadata = artifact.metadata or {}
+        adjustment = 0.0
+
+        status_penalties = {
+            "stale": -0.15,
+            "contradicted": -0.35,
+            "archived": -0.50,
+        }
+        status = str(metadata.get("status", "")).strip().lower()
+        adjustment += status_penalties.get(status, 0.0)
+
+        access_count = metadata.get("access_count", 0)
+        try:
+            adjustment += min(max(int(access_count), 0), 5) * 0.03
+        except (TypeError, ValueError):
+            pass
+
+        if artifact.section in {"State", "Evidence"}:
+            stability = str(metadata.get("stability", "")).strip().lower()
+            if stability == "high":
+                adjustment += 0.05
+
+        return adjustment
 
     def _task_dependency(
         self,

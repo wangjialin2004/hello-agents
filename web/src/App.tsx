@@ -2,7 +2,13 @@ import { startTransition, useDeferredValue, useEffect, useRef, useState } from "
 import type { FormEvent } from "react";
 
 import { formatApiError, getHealth, getSession, resetSession, streamChatMessage } from "./api";
-import type { AgentTrace, ChatMessage, HealthResponse, SSEDoneEvent } from "./types";
+import type {
+  AgentTrace,
+  ChatMessage,
+  HealthResponse,
+  MemoryContextSummaryItem,
+  SSEDoneEvent,
+} from "./types";
 
 import "./styles.css";
 
@@ -27,13 +33,13 @@ function getOrCreateSessionId() {
 
 function summarizeTraceValue(value: unknown) {
   if (Array.isArray(value)) {
-    return value.length ? value.join(", ") : "无";
+    return value.length ? value.join(", ") : "None";
   }
   if (value === null || value === undefined || value === "") {
-    return "无";
+    return "None";
   }
   if (typeof value === "boolean") {
-    return value ? "是" : "否";
+    return value ? "Yes" : "No";
   }
   if (typeof value === "object") {
     return JSON.stringify(value, null, 2);
@@ -43,6 +49,10 @@ function summarizeTraceValue(value: unknown) {
 
 function isTraceRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isMemorySummaryItem(value: unknown): value is MemoryContextSummaryItem {
+  return typeof value === "object" && value !== null && typeof (value as { summary?: unknown }).summary === "string";
 }
 
 export default function App() {
@@ -143,7 +153,7 @@ export default function App() {
         setPendingMessage(null);
         setStreamingContent(null);
         setLoading(false);
-        refreshHealth();
+        void refreshHealth();
       },
       (errorMessage) => {
         setInput(message);
@@ -194,38 +204,44 @@ export default function App() {
   const signalEntries = isTraceRecord(deferredTrace.signals)
     ? Object.entries(deferredTrace.signals)
     : [];
+  const memorySummaryItems = Array.isArray(deferredTrace.memory_context_summary)
+    ? deferredTrace.memory_context_summary.filter(isMemorySummaryItem)
+    : [];
   const traceCards: Array<[string, unknown]> = [
-    ["实际路由", deferredTrace.route],
-    ["请求路由", deferredTrace.requested_route],
-    ["来源", deferredTrace.route_source],
-    ["置信度", deferredTrace.confidence],
-    ["是否 follow-up", deferredTrace.follow_up],
-    ["LLM 分类结果", deferredTrace.llm_route],
-    ["分类原因", deferredTrace.reason],
-    ["最近路由", deferredTrace.recent_route],
-    ["子 Agent", deferredTrace.child_agent],
-    ["命中规则", deferredTrace.matched_routes],
-    ["回退路由", deferredTrace.fallback_route],
-    ["是否反思", deferredTrace.reflection_applied],
-    ["耗时", deferredTrace.duration_ms ? `${deferredTrace.duration_ms} ms` : undefined],
-    ["错误", deferredTrace.errors],
+    ["Actual Route", deferredTrace.route],
+    ["Requested Route", deferredTrace.requested_route],
+    ["Source", deferredTrace.route_source],
+    ["Confidence", deferredTrace.confidence],
+    ["Follow-up", deferredTrace.follow_up],
+    ["LLM Route", deferredTrace.llm_route],
+    ["Reason", deferredTrace.reason],
+    ["Recent Route", deferredTrace.recent_route],
+    ["Child Agent", deferredTrace.child_agent],
+    ["Matched Rules", deferredTrace.matched_routes],
+    ["Fallback Route", deferredTrace.fallback_route],
+    ["Reflection", deferredTrace.reflection_applied],
+    ["Duration", deferredTrace.duration_ms ? `${deferredTrace.duration_ms} ms` : undefined],
+    ["Long-term Memory", memorySummaryItems.length ? `${memorySummaryItems.length} items` : undefined],
+    ["Errors", deferredTrace.errors],
   ];
 
   return (
     <div className="app-shell">
       <header className="app-header">
         <div>
-          <p className="eyebrow">React + TypeScript Agent 测试页</p>
-          <h1>Hello Agents 控制台</h1>
-          <p className="subtitle">单会话聊天测试界面，支持实时路由 Trace 查看和会话重置。</p>
+          <p className="eyebrow">React + TypeScript Agent Test UI</p>
+          <h1>Hello Agents Console</h1>
+          <p className="subtitle">
+            Single-session chat test surface with live route traces, memory summaries, and reset controls.
+          </p>
         </div>
         <div className="header-meta">
           <div className="status-stack">
             <span className={`status-pill ${health?.llmConfigured ? "ok" : "warn"}`}>
-              {health?.llmConfigured ? "后端可用" : "后端异常"}
+              {health?.llmConfigured ? "Backend Ready" : "Backend Degraded"}
             </span>
             <span className="status-pill neutral">
-              {health ? `${health.provider} / ${health.model}` : "健康状态未知"}
+              {health ? `${health.provider} / ${health.model}` : "Health Unknown"}
             </span>
           </div>
           <button
@@ -234,7 +250,7 @@ export default function App() {
             onClick={handleReset}
             disabled={loading || !sessionId}
           >
-            重置会话
+            Reset Session
           </button>
         </div>
       </header>
@@ -243,13 +259,13 @@ export default function App() {
         <section className="panel chat-panel">
           <div className="panel-header">
             <div>
-              <h2>对话测试</h2>
+              <h2>Chat</h2>
               <p>
-                会话：<code>{sessionId || "创建中..."}</code>
+                Session: <code>{sessionId || "creating..."}</code>
               </p>
             </div>
             <span className={`panel-badge ${loading ? "busy" : "idle"}`}>
-              {bootstrapping ? "加载中" : loading ? "发送中" : "空闲"}
+              {bootstrapping ? "Loading" : loading ? "Sending" : "Idle"}
             </span>
           </div>
 
@@ -258,8 +274,8 @@ export default function App() {
           <div className="messages">
             {visibleMessages.length === 0 ? (
               <div className="empty-state">
-                <h3>开始测试 Agent</h3>
-                <p>可以试试普通问答、工具型请求，或者让它输出一个分步骤计划。</p>
+                <h3>Start testing the agent</h3>
+                <p>Try questions, tool-use requests, or preference-setting prompts and inspect the trace on the right.</p>
               </div>
             ) : (
               visibleMessages.map((message, index) => (
@@ -268,11 +284,14 @@ export default function App() {
                   className={`message-bubble ${message.role === "user" ? "user" : "assistant"}${message.metadata?.streaming === true ? " streaming" : ""}`}
                 >
                   <div className="message-meta">
-                    <span>{message.role === "user" ? "你" : "Agent"}</span>
-                    {message.metadata?.pending === true ? <span className="pending-tag">发送中</span> : null}
-                    {message.metadata?.streaming === true ? <span className="streaming-tag">输出中</span> : null}
+                    <span>{message.role === "user" ? "You" : "Agent"}</span>
+                    {message.metadata?.pending === true ? <span className="pending-tag">Pending</span> : null}
+                    {message.metadata?.streaming === true ? <span className="streaming-tag">Streaming</span> : null}
                   </div>
-                  <p>{message.content}{message.metadata?.streaming === true ? <span className="streaming-cursor" /> : null}</p>
+                  <p>
+                    {message.content}
+                    {message.metadata?.streaming === true ? <span className="streaming-cursor" /> : null}
+                  </p>
                 </article>
               ))
             )}
@@ -281,21 +300,21 @@ export default function App() {
 
           <form className="composer" onSubmit={handleSubmit}>
             <label className="composer-label" htmlFor="agent-input">
-              输入内容
+              Message
             </label>
             <textarea
               id="agent-input"
               className="composer-input"
-              placeholder="输入问题，测试路由、记忆能力或工具调用..."
+              placeholder="Ask something, set a preference, or mention who you are..."
               value={input}
               onChange={(event) => setInput(event.target.value)}
               rows={4}
               disabled={bootstrapping || loading}
             />
             <div className="composer-actions">
-              <p>按 Shift+Enter 可换行。支持流式输出。</p>
+              <p>Use Shift+Enter for a newline. Responses stream by default.</p>
               <button className="primary-button" type="submit" disabled={bootstrapping || loading || !input.trim()}>
-                {loading ? "发送中..." : "发送消息"}
+                {loading ? "Sending..." : "Send"}
               </button>
             </div>
           </form>
@@ -304,10 +323,10 @@ export default function App() {
         <aside className="panel debug-panel">
           <div className="panel-header">
             <div>
-              <h2>调试 Trace</h2>
-              <p>展示当前后端会话最近一次编排执行的详细信息。</p>
+              <h2>Debug Trace</h2>
+              <p>Inspect the most recent orchestration trace, including which long-term memories were injected.</p>
             </div>
-            <span className="panel-badge neutral">{history.length / 2} 轮</span>
+            <span className="panel-badge neutral">{history.length / 2} turns</span>
           </div>
 
           <div className="trace-grid">
@@ -321,8 +340,8 @@ export default function App() {
 
           <div className="trace-details">
             <div className="trace-details-header">
-              <h3>意图识别信号</h3>
-              <span>{signalEntries.length ? `${signalEntries.length} 项` : "暂无"}</span>
+              <h3>Intent Signals</h3>
+              <span>{signalEntries.length ? `${signalEntries.length} items` : "None"}</span>
             </div>
             {signalEntries.length ? (
               <dl className="signal-list">
@@ -334,38 +353,63 @@ export default function App() {
                 ))}
               </dl>
             ) : (
-              <p className="trace-empty">当前还没有可展示的分类信号。</p>
+              <p className="trace-empty">No classification signals are available yet.</p>
+            )}
+          </div>
+
+          <div className="trace-details">
+            <div className="trace-details-header">
+              <h3>Long-term Memory Summary</h3>
+              <span>{memorySummaryItems.length ? `${memorySummaryItems.length} items` : "None"}</span>
+            </div>
+            {memorySummaryItems.length ? (
+              <dl className="signal-list">
+                {memorySummaryItems.map((item, index) => {
+                  const label = item.kind ?? item.memory_type ?? `memory-${index + 1}`;
+                  const meta = [item.stability, item.tags?.length ? item.tags.join(", ") : ""]
+                    .filter(Boolean)
+                    .join(" | ");
+                  return (
+                    <div key={`${label}-${index}`}>
+                      <dt>{label}</dt>
+                      <dd>{meta ? `${item.summary} (${meta})` : item.summary}</dd>
+                    </div>
+                  );
+                })}
+              </dl>
+            ) : (
+              <p className="trace-empty">No long-term memory summaries were injected for this turn.</p>
             )}
           </div>
 
           <div className="session-summary">
-            <h3>会话摘要</h3>
+            <h3>Session Summary</h3>
             <dl>
               <div>
-                <dt>会话 ID</dt>
+                <dt>Session ID</dt>
                 <dd>
-                  <code>{sessionId || "无"}</code>
+                  <code>{sessionId || "None"}</code>
                 </dd>
               </div>
               <div>
-                <dt>消息数</dt>
+                <dt>Messages</dt>
                 <dd>{history.length}</dd>
               </div>
               <div>
-                <dt>健康状态</dt>
-                <dd>{health?.status ?? "未知"}</dd>
+                <dt>Health</dt>
+                <dd>{health?.status ?? "Unknown"}</dd>
               </div>
             </dl>
           </div>
 
           <details className="raw-trace" open>
-            <summary>原始 Trace JSON</summary>
+            <summary>Raw Trace JSON</summary>
             <pre>{JSON.stringify(deferredTrace, null, 2)}</pre>
           </details>
 
           {health?.issues?.length ? (
             <div className="health-issues">
-              <h3>健康检查问题</h3>
+              <h3>Health Issues</h3>
               <ul>
                 {health.issues.map((issue) => (
                   <li key={issue}>{issue}</li>

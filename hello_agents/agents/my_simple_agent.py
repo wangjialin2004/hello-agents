@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any, Dict, Iterator, List, Optional, Sequence
 
 from ..core.config import Config
 from ..core.llm import HelloAgentsLLM
@@ -33,6 +33,7 @@ class MySimpleAgent(SimpleAgent):
         self.enable_tool_calling = enable_tool_calling and tool_registry is not None
         self.memory_manager = memory_manager
         self.enable_memory = enable_memory and memory_manager is not None
+        self.last_memory_context_summary: list[dict[str, Any]] = []
 
         if self.enable_memory and self.tool_registry and not self.tool_registry.get_tool("memory"):
             self.tool_registry.register_tool(MemoryTool(self.memory_manager))
@@ -53,7 +54,12 @@ class MySimpleAgent(SimpleAgent):
         **kwargs: Any,
     ) -> str:
         """Generate a response without mutating history or memory."""
-        messages = self._build_messages(input_text)
+        parent_history: Sequence[Message] | None = kwargs.pop("parent_history", None)
+        messages = self._build_messages(
+            input_text,
+            parent_history=parent_history,
+            memory_history=parent_history,
+        )
         if not self.enable_tool_calling:
             return self.llm.invoke(messages, **kwargs) or ""
         return self._run_with_tools(messages, max_tool_iterations=max_tool_iterations, **kwargs)
@@ -67,7 +73,12 @@ class MySimpleAgent(SimpleAgent):
 
     def _stream_response(self, input_text: str, **kwargs: Any) -> Iterator[str]:
         """Stream a response without mutating history or memory."""
-        messages = self._build_messages(input_text)
+        parent_history: Sequence[Message] | None = kwargs.pop("parent_history", None)
+        messages = self._build_messages(
+            input_text,
+            parent_history=parent_history,
+            memory_history=parent_history,
+        )
         yield from self.llm.stream_invoke(messages, **kwargs)
 
     def add_tool(self, tool: Any) -> None:
@@ -89,20 +100,33 @@ class MySimpleAgent(SimpleAgent):
             return self.tool_registry.list_tools()
         return []
 
-    def _build_messages(self, input_text: str) -> List[Dict[str, str]]:
+    def _build_messages(
+        self,
+        input_text: str,
+        *,
+        parent_history: Sequence[Message] | None = None,
+        memory_history: Sequence[Message] | None = None,
+    ) -> List[Dict[str, str]]:
         messages: List[Dict[str, str]] = []
-        memory_context = self._build_memory_context(input_text)
+        memory_context = self._build_memory_context(input_text, history=memory_history)
         system_prompt = self._get_enhanced_system_prompt(memory_context)
         if system_prompt:
             messages.append({"role": "system", "content": system_prompt})
 
-        for msg in self._history:
+        history = parent_history if parent_history is not None else self._history
+        for msg in history:
             messages.append(msg.to_dict())
 
         messages.append({"role": "user", "content": input_text})
         return messages
 
-    def _build_memory_context(self, input_text: str) -> str:
+    def _build_memory_context(
+        self,
+        input_text: str,
+        *,
+        history: Sequence[Message] | None = None,
+    ) -> str:
+        self.last_memory_context_summary = []
         if not self.enable_memory or not self.memory_manager:
             return ""
         try:
@@ -113,14 +137,16 @@ class MySimpleAgent(SimpleAgent):
                     for name in self.tool_registry.list_tools()
                     if self.tool_registry.get_tool(name) is not None
                 ]
-            return self.memory_manager.build_prompt_context(
+            package = self.memory_manager.build_prompt_context_package(
                 input_text,
                 agent_name=self.name,
                 agent_kind=self.__class__.__name__,
                 system_prompt=self.system_prompt,
-                history=self._history,
+                history=list(history) if history is not None else self._history,
                 tool_descriptions=tool_descriptions,
             )
+            self.last_memory_context_summary = list(package.get("memory_context_summary", []))
+            return str(package.get("rendered", ""))
         except TypeError:
             return self.memory_manager.build_prompt_context(input_text)
         except Exception as exc:

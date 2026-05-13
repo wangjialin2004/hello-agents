@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from typing import Any, Optional
+from typing import Any, Optional, Sequence
 
 from .config import Config
 from .llm import HelloAgentsLLM
@@ -37,6 +37,14 @@ class Agent(ABC):
     def get_history(self) -> list[Message]:
         """Return a shallow copy of the conversation history."""
         return self._history.copy()
+
+    def replace_history(self, history: Sequence[Message]) -> None:
+        """Replace conversation history using a stable public hook."""
+        self._history = list(history)
+        self._on_history_replaced()
+
+    def _on_history_replaced(self) -> None:
+        """Hook for subclasses that keep derived state from conversation history."""
 
     def _trim_history(self) -> None:
         """Keep only the most recent configured history messages."""

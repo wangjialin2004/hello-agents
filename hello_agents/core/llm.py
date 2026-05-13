@@ -258,6 +258,7 @@ class HelloAgentsLLM:
         messages: List[Dict[str, str]],
         temperature: Optional[float] = None,
         max_tokens: Optional[int] = None,
+        allow_reasoning_fallback: bool = False,
         **_: Any,
     ) -> Optional[str]:
         """Synchronous non-streaming invocation."""
@@ -271,7 +272,15 @@ class HelloAgentsLLM:
             response = self.client.chat.completions.create(**request_kwargs)
             if not response.choices:
                 return ""
-            return self._extract_message_payload(response.choices[0].message)["content"]
+            payload = self._extract_message_payload(response.choices[0].message)
+            content = str(payload.get("content") or "")
+            if content:
+                return content
+            if allow_reasoning_fallback:
+                reasoning_content = payload.get("reasoning_content")
+                if reasoning_content:
+                    return str(reasoning_content)
+            return ""
         except Exception as exc:
             print(f"LLM API call failed: {exc}")
             return None

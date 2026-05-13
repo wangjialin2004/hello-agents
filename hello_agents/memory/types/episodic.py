@@ -7,6 +7,7 @@ from typing import Optional, Sequence
 
 from ..base import BaseMemory, MemoryConfig, MemoryItem, utcnow
 from ..embedding import EmbeddingClient
+from ..utils import rank_by_overlap
 from ...storage.document_store import DocumentStore
 from ...storage.milvus_store import MilvusStore
 
@@ -29,27 +30,39 @@ class EpisodicMemory(BaseMemory):
     def save(self, item: MemoryItem) -> MemoryItem:
         item.touch()
         self.document_store.save_item(item)
-        vector = self.embedder.embed_query(item.summary or item.content)
-        self.milvus_store.upsert(self.memory_type, item, vector)
+        if self._embedder_ready():
+            vector = self.embedder.embed_query(item.summary or item.content)
+            if vector and self._milvus_ready():
+                self.milvus_store.upsert(self.memory_type, item, vector)
         return item
 
     def recall(self, query: str, top_k: Optional[int] = None) -> list[MemoryItem]:
         limit = top_k or self.config.top_k
-        vector = self.embedder.embed_query(query)
-        results = self.milvus_store.search(self.memory_type, vector, limit)
-        items = self.document_store.get_items(result["id"] for result in results)
-        by_id = {item.id: item for item in items}
+        now = utcnow()
+        use_vector = False
+        results: list[dict[str, object]] = []
+        if self._embedder_ready():
+            vector = self.embedder.embed_query(query)
+            if vector and self._milvus_ready():
+                results = self.milvus_store.search(self.memory_type, vector, limit)
+                use_vector = True
 
         scored: list[MemoryItem] = []
-        now = utcnow()
-        for result in results:
-            item = by_id.get(str(result.get("id")))
-            if not item:
-                continue
-            score = float(result.get("score") or 0.0)
-            recency = self._recency_bonus(item.updated_at, now)
-            item.score = score + recency
-            scored.append(item)
+        if use_vector:
+            items = self.document_store.get_items(result["id"] for result in results)
+            by_id = {item.id: item for item in items}
+            for result in results:
+                item = by_id.get(str(result.get("id")))
+                if not item:
+                    continue
+                score = float(result.get("score") or 0.0)
+                recency = self._recency_bonus(item.updated_at, now)
+                item.score = score + recency
+                scored.append(item)
+        else:
+            for item in rank_by_overlap(query, self.document_store.get_all_items(self.memory_type)):
+                item.score = (item.score or 0.0) + self._recency_bonus(item.updated_at, now)
+                scored.append(item)
 
         scored.sort(key=lambda item: (item.score or 0.0, item.updated_at), reverse=True)
         return scored[:limit]
@@ -72,5 +85,18 @@ class EpisodicMemory(BaseMemory):
         return "\n".join(lines)
 
     def _recency_bonus(self, updated_at: datetime, now: datetime) -> float:
-        age_seconds = max((now - updated_at).total_seconds(), 0)
-        return max(0.0, 1.0 - age_seconds / 86400.0)
+        age_hours = max((now - updated_at).total_seconds(), 0.0) / 3600.0
+        half_life = max(float(self.config.episodic_recency_half_life_hours), 1.0)
+        return max(0.1, 0.5 ** (age_hours / half_life))
+
+    def _embedder_ready(self) -> bool:
+        if getattr(self.embedder, "available", False):
+            return True
+        refresh = getattr(self.embedder, "refresh_availability", None)
+        return bool(refresh()) if callable(refresh) else False
+
+    def _milvus_ready(self) -> bool:
+        if getattr(self.milvus_store, "available", False):
+            return True
+        refresh = getattr(self.milvus_store, "refresh_availability", None)
+        return bool(refresh()) if callable(refresh) else False

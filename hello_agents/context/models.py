@@ -38,7 +38,15 @@ class ContextArtifact:
 
     def dedupe_key(self) -> str:
         """Return a stable key for duplicate detection."""
-        return " ".join(self.text.lower().split())
+        canonical_key = str(self.metadata.get("canonical_key", "")).strip()
+        if canonical_key:
+            return canonical_key.lower()
+
+        summary_key = " ".join((self.summary or "").lower().split())
+        content_key = " ".join((self.content or "").lower().split())
+        if summary_key or content_key:
+            return f"{summary_key}::{content_key}"
+        return ""
 
     @classmethod
     def from_memory_item(cls, item: MemoryItem, section: str) -> "ContextArtifact":
@@ -61,12 +69,14 @@ class ContextRequest:
     """Inputs required to construct a structured context block."""
 
     query: str
+    query_intent: str = "general"
     agent_name: Optional[str] = None
     agent_kind: Optional[str] = None
     system_prompt: Optional[str] = None
     current_step: Optional[str] = None
     history: list[Message] = field(default_factory=list)
     working_memories: list[MemoryItem] = field(default_factory=list)
+    user_profile_memories: list[MemoryItem] = field(default_factory=list)
     episodic_memories: list[MemoryItem] = field(default_factory=list)
     semantic_memories: list[MemoryItem] = field(default_factory=list)
     perceptual_memories: list[MemoryItem] = field(default_factory=list)

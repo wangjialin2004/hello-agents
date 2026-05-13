@@ -109,6 +109,7 @@ class MemoryConfig:
     enabled: bool = True
     top_k: int = 5
     working_ttl_seconds: int = 3600
+    episodic_recency_half_life_hours: float = 72.0
     context_enabled: bool = True
     context_max_chars: int = 4000
     context_top_k_per_section: int = 3

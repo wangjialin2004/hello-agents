@@ -17,22 +17,34 @@ class Neo4jStore:
     """Persist semantic memory entities and their relationships in Neo4j."""
 
     def __init__(self, config: MemoryConfig) -> None:
-        if GraphDatabase is None:
-            raise ConfigurationError(
-                "The 'neo4j' package is required for semantic graph storage."
-            )
-        if not config.neo4j_uri or not config.neo4j_user or not config.neo4j_password:
-            raise ConfigurationError("Neo4j connection settings must be configured.")
-
         self.database = config.neo4j_database
-        self.driver = GraphDatabase.driver(
-            config.neo4j_uri,
-            auth=(config.neo4j_user, config.neo4j_password),
-        )
+        self.uri = config.neo4j_uri
+        self.user = config.neo4j_user
+        self.password = config.neo4j_password
+        self.driver = None
+        self.available = False
+        self.refresh_availability()
+
+    def refresh_availability(self) -> bool:
+        """Probe graph availability and cache the result."""
+        if GraphDatabase is None:
+            self.available = False
+            return False
+        if not self.uri or not self.user or not self.password:
+            self.available = False
+            return False
         try:
+            self.driver = GraphDatabase.driver(
+                self.uri,
+                auth=(self.user, self.password),
+            )
             self.driver.verify_connectivity()
         except Exception as exc:  # pragma: no cover - depends on external service.
-            raise ConfigurationError(f"Unable to connect to Neo4j: {exc}") from exc
+            self.available = False
+            self.driver = None
+            return False
+        self.available = True
+        return True
 
     def save_memory(
         self,
@@ -41,6 +53,8 @@ class Neo4jStore:
         relations: Optional[Iterable[dict[str, Any]]] = None,
     ) -> None:
         """Upsert a semantic memory node and attach entities/relations."""
+        if not self.available and not self.refresh_availability():
+            return
         query = """
         MERGE (m:Memory {id: $id})
         SET m.memory_type = $memory_type,
@@ -108,6 +122,8 @@ class Neo4jStore:
         limit: int = 5,
     ) -> list[dict[str, str]]:
         """Return relationship summaries for an entity."""
+        if not self.available and not self.refresh_availability():
+            return []
         records = self._run(
             """
             MATCH (source:Entity {name: $entity_name})-[r]->(target:Entity)
@@ -121,6 +137,8 @@ class Neo4jStore:
 
     def delete_memory(self, memory_id: str) -> bool:
         """Delete a memory node and attached edges."""
+        if not self.available and not self.refresh_availability():
+            return False
         result = self._run(
             """
             MATCH (m:Memory {id: $memory_id})
@@ -141,9 +159,13 @@ class Neo4jStore:
         *,
         fetch: bool = False,
     ) -> list[dict[str, Any]]:
+        if self.driver is None and not self.refresh_availability():
+            raise ToolExecutionError("Neo4j is unavailable.")
         try:
             with self.driver.session(database=self.database) as session:
                 result = session.run(query, parameters)
                 return [record.data() for record in result] if fetch else []
         except Exception as exc:  # pragma: no cover - depends on external service.
+            self.available = False
+            self.driver = None
             raise ToolExecutionError(f"Neo4j query failed: {exc}") from exc

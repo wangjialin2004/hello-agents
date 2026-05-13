@@ -78,6 +78,9 @@ class FakeWebAgent:
     def get_history(self) -> list[Message]:
         return list(self._history)
 
+    def replace_history(self, history: list[Message]) -> None:
+        self._history = list(history)
+
     def clear_history(self) -> None:
         self._history.clear()
 

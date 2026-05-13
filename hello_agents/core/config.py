@@ -39,6 +39,7 @@ class Config:
     memory_enabled: bool = True
     memory_top_k: int = 5
     working_ttl_seconds: int = 3600
+    episodic_recency_half_life_hours: float = 72.0
     context_enabled: bool = True
     context_max_chars: int = 4000
     context_top_k_per_section: int = 3
@@ -65,6 +66,8 @@ class Config:
     neo4j_password: Optional[str] = None
     neo4j_database: str = "neo4j"
     document_db_path: str = "hello_agents_memory.db"
+    mcp_enabled: bool = False
+    mcp_config_path: str = "mcp_servers.json"
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -82,6 +85,9 @@ class Config:
             memory_enabled=os.getenv("MEMORY_ENABLED", "true").lower() == "true",
             memory_top_k=int(os.getenv("MEMORY_TOP_K", "5")),
             working_ttl_seconds=int(os.getenv("WORKING_TTL_SECONDS", "3600")),
+            episodic_recency_half_life_hours=float(
+                os.getenv("EPISODIC_RECENCY_HALF_LIFE_HOURS", "72")
+            ),
             context_enabled=os.getenv("CONTEXT_ENABLED", "true").lower() == "true",
             context_max_chars=int(os.getenv("CONTEXT_MAX_CHARS", "4000")),
             context_top_k_per_section=int(os.getenv("CONTEXT_TOP_K_PER_SECTION", "3")),
@@ -133,6 +139,8 @@ class Config:
                 "DOCUMENT_DB_PATH",
                 "hello_agents_memory.db",
             ),
+            mcp_enabled=os.getenv("MCP_ENABLED", "false").lower() == "true",
+            mcp_config_path=os.getenv("MCP_CONFIG_PATH", "mcp_servers.json"),
         )
 
     def to_dict(self) -> Dict[str, Any]:
@@ -147,6 +155,7 @@ class Config:
             enabled=self.memory_enabled,
             top_k=self.memory_top_k,
             working_ttl_seconds=self.working_ttl_seconds,
+            episodic_recency_half_life_hours=self.episodic_recency_half_life_hours,
             context_enabled=self.context_enabled,
             context_max_chars=self.context_max_chars,
             context_top_k_per_section=self.context_top_k_per_section,

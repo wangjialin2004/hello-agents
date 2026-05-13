@@ -23,6 +23,7 @@ from .core.llm import HelloAgentsLLM
 from .core.message import Message
 from .context import ContextBuilder, ContextRequest
 from .memory import MemoryConfig, MemoryItem, MemoryManager
+from .mcp import MCPServerConfig, MCPServerManager, MCPSettings, MCPTool
 from .tools.async_executor import AsyncToolExecutor, ToolTask
 from .tools.base import FunctionTool, Tool, ToolParameter
 from .tools.builtin import CalculatorTool, MemoryTool, RAGTool, SearchTool
@@ -48,6 +49,10 @@ __all__ = [
     "MemoryConfig",
     "MemoryItem",
     "MemoryManager",
+    "MCPServerConfig",
+    "MCPServerManager",
+    "MCPSettings",
+    "MCPTool",
     "MemoryTool",
     "Message",
     "MySimpleAgent",
